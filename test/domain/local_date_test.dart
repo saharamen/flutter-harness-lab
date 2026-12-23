@@ -7,6 +7,10 @@ void main() {
       expect(LocalDate(2026, 3, 1).previousDay, LocalDate(2026, 2, 28));
     });
 
+    test('うるう年の3月1日の前日は2月29日', () {
+      expect(LocalDate(2028, 3, 1).previousDay, LocalDate(2028, 2, 29));
+    });
+
     test('元日の前日は前年の大晦日', () {
       expect(LocalDate(2027, 1, 1).previousDay, LocalDate(2026, 12, 31));
     });
