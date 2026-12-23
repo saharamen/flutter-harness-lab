@@ -1,0 +1,83 @@
+name: Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: レビューするPRの番号
+        required: true
+        type: number
+
+permissions:
+  contents: read
+
+concurrency:
+  group: review-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    # forkのPRには秘密情報を渡さない。
+    if: >-
+      vars.CLAUDE_ENABLED == 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      PR: ${{ github.event.pull_request.number || inputs.pr }}
+    steps:
+      - name: PRを確認
+        # 手動実行でも、forkのコードや設定を秘密情報のあるジョブで読み込まない。
+        # あわせて、マージ後の状態をGitHubが用意するのを待つ。
+        run: |
+          for _ in {1..10}; do
+            read -r fork mergeable < <(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" \
+              --json isCrossRepository,mergeable --jq '"\(.isCrossRepository) \(.mergeable)"')
+            [[ $fork == false ]] || { echo 'forkのPRはレビューできません'; exit 1; }
+            [[ $mergeable == UNKNOWN ]] || break
+            sleep 3
+          done
+          [[ $mergeable == MERGEABLE ]] || { echo "マージできる状態ではありません: $mergeable"; exit 1; }
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/pull/${{ env.PR }}/merge
+          persist-credentials: false
+      - name: 差分を用意
+        run: |
+          mkdir -p build
+          gh pr diff "$PR" --repo "$GITHUB_REPOSITORY" >build/review.diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - id: claude
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          # fix.ymlから起動したときの実行者。
+          allowed_bots: github-actions[bot]
+          prompt: |
+            .claude/agents/code-reviewer.mdを読み、本文の指示に従ってbuild/review.diffをレビューしてください。
+            作業フォルダは変更後の状態です。レビューの全文をreviewに入れてください。
+          claude_args: |
+            --model sonnet
+            --max-turns 30
+            --permission-mode default
+            --allowedTools "Read,Grep,Glob"
+            --disallowedTools "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch"
+            --json-schema '{"type":"object","properties":{"review":{"type":"string"}},"required":["review"]}'
+      - name: コメントする
+        run: |
+          jq -er '.review' <<<"$OUTPUT" >"$RUNNER_TEMP/review.md"
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/review.md"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTPUT: ${{ steps.claude.outputs.structured_output }}

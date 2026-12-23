@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # fix.ymlが作ったPRは自動ではCIが始まらないため、fix.ymlから起動する。
+  # mainで手動実行すると、deployまで行う。
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # mainではdeployの途中で止めない。
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # mainの保護で必須にしているため、名前を変えるときは保護設定も変える。
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: 3.44.1
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: tool/verify.sh
+      - run: tool/test_hooks.sh
+      - run: tool/test_fix_policy.sh
+      - run: tool/run_labs.sh
+      - name: 自動修正のポリシーを確認
+        if: startsWith(github.head_ref || github.ref_name, 'claude/')
+        # PR側で書き換えられないよう、mainの版で検査する。
+        run: |
+          git show origin/main:tool/check_fix_policy.sh >"$RUNNER_TEMP/policy.sh"
+          bash "$RUNNER_TEMP/policy.sh" origin/main HEAD
+
+  deploy:
+    needs: verify
+    # DEPLOY_ENABLEDは、Pagesの準備後にtool/setup_github.shが設定する。
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: 3.44.1
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: >-
+          flutter build web
+          --base-href "/${{ github.event.repository.name }}/"
+          --build-number "${{ github.run_number }}"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: build/web
+      - id: deployment
+        uses: actions/deploy-pages@v5
+
+  smoke:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: tool/smoke.sh "$URL" "$BUILD_NUMBER"
+        env:
+          URL: ${{ needs.deploy.outputs.url }}
+          BUILD_NUMBER: ${{ github.run_number }}
+
+  report-failure:
+    needs: [verify, deploy, smoke]
+    if: failure() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "mainのCIまたはdeployに失敗しました (#$GITHUB_RUN_NUMBER)" \
+            --body "コミット: $GITHUB_SHA
+
+          実行結果: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+        env:
+          GH_TOKEN: ${{ github.token }}

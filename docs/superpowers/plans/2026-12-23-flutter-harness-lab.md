@@ -116,7 +116,7 @@
 - [ ] `ci.yml`: `verify`(verify、hookテスト、labs、policyテスト。`claude/`ブランチとbotのPRには、base側の`check_fix_policy.sh`を適用)→ mainへのpushだけ`deploy` → `smoke` → 失敗時にIssue作成
 - [ ] `review.yml`: 同一リポジトリのPRだけを対象に、読み取りとコメントだけを許可
 - [ ] `discover.yml`: 手動起動のみ(`schedule`はコメントアウト)。実行前に`docs/lessons`と`docs/superpowers`を作業コピーから除く。Claudeは読み取り専用で結果をJSONで返し、別のステップが重複確認後に最大1件のIssueを作る
-- [ ] `fix.yml`: 所有者が`claude-fix`ラベルを付けたときだけ起動。イベント時点のIssue本文を使い、コメントは読まない。Claude GitHub Appの認証で`claude/`ブランチとPRを作る
+- [ ] `fix.yml`: 所有者が`claude-fix`ラベルを付けたときだけ起動。イベント時点のIssue本文を使い、コメントは読まない。Claudeのジョブは読み取り権限だけとし、別のジョブが差分を検査して`claude/`ブランチとPRを作り、`workflow_dispatch`でCIとレビューを起動する
 - [ ] 全ジョブに`permissions`、`timeout-minutes`、`concurrency`、`--max-turns`を設定。actionの入力名は公式の`action.yml`で確認
 - [ ] `actionlint`で検査(なければYAML構文の確認だけ行い、その旨を報告)。コミットし、`lesson-6-done`を付ける
 
@@ -131,5 +131,5 @@
 - [ ] 公開リポジトリ`saharamen/flutter-harness-lab`を作り、mainとタグをpush
 - [ ] PagesをGitHub Actions方式で有効化し、CI・deploy・smokeの成功を確認
 - [ ] mainを保護: PR必須、`verify`必須、管理者にも適用、強制pushと削除を禁止。承認数は0(1人では自分のPRを承認できないため)
-- [ ] **所有者:** Claude GitHub Appのインストールと認証情報の登録
+- [ ] **所有者:** 認証情報の登録
 - [ ] `discover` → 所有者がラベル付け → `fix` → CIとレビュー → 所有者がマージ → deploy → smokeを1周し、結果を6章に記録

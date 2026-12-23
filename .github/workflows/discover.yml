@@ -1,0 +1,77 @@
+name: Discover
+
+on:
+  workflow_dispatch:
+  # 手動で1周成功し、費用と品質に納得してから有効にする(6章)。
+  # schedule:
+  #   - cron: '0 0 * * 1' # 毎週月曜 9:00 (日本時間)
+
+permissions:
+  contents: read
+
+concurrency:
+  group: discover
+
+jobs:
+  investigate:
+    if: vars.CLAUDE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      result: ${{ steps.claude.outputs.structured_output }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 答えを含む教材を除く
+        run: rm -rf docs/lessons docs/superpowers
+      - id: known
+        name: 未対応の課題がないか確認
+        # claude-foundラベルは書き込み権限のある人とこのワークフローだけが付けられる。
+        run: |
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --label claude-found --state open --json number --jq length)
+          echo "open=$open" >>"$GITHUB_OUTPUT"
+          [[ $open -eq 0 ]] || echo '未対応の課題があるため、新しい課題は探しません。' >>"$GITHUB_STEP_SUMMARY"
+          mkdir -p build
+          gh issue list --repo "$GITHUB_REPOSITORY" --label claude-found --state closed --limit 50 \
+            --json title --jq '.[].title' >build/known-issues.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - id: claude
+        if: steps.known.outputs.open == '0'
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: |
+            .claude/skills/find-issue/SKILL.mdを読み、本文の手順に従って課題を探してください。
+            build/known-issues.txtにある題名と同じ課題は報告しないでください。
+            課題があればfoundをtrueにし、titleに題名、bodyに残りの報告をMarkdownで入れてください。なければfoundをfalseにしてください。
+          claude_args: |
+            --model sonnet
+            --max-turns 40
+            --permission-mode default
+            --allowedTools "Read,Grep,Glob"
+            --disallowedTools "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch"
+            --json-schema '{"type":"object","properties":{"found":{"type":"boolean"},"title":{"type":"string"},"body":{"type":"string"}},"required":["found"]}'
+
+  report:
+    needs: investigate
+    if: needs.investigate.outputs.result != '' && fromJSON(needs.investigate.outputs.result || '{}').found == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - run: |
+          title=$(jq -er '.title | gsub("[\r\n]+"; " ")' <<<"$RESULT")
+          jq -er '.body' <<<"$RESULT" >"$RUNNER_TEMP/body.md"
+          printf '\n---\n内容を確認し、修正を任せる場合は`claude-fix`ラベルを付けてください。\n' >>"$RUNNER_TEMP/body.md"
+          gh issue create --repo "$GITHUB_REPOSITORY" --label claude-found \
+            --title "$title" --body-file "$RUNNER_TEMP/body.md"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.investigate.outputs.result }}
