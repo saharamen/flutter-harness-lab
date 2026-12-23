@@ -1,0 +1,19 @@
+diff --git a/lib/domain/local_date.dart b/lib/domain/local_date.dart
+index c9a5678..e6f6bed 100644
+--- a/lib/domain/local_date.dart
++++ b/lib/domain/local_date.dart
+@@ -26,8 +26,12 @@ class LocalDate {
+   }
+ 
+   /// 夏時間の影響を受けないよう、UTCで計算する。
+-  LocalDate get previousDay =>
+-      LocalDate.fromDateTime(DateTime.utc(year, month, day - 1));
++  LocalDate get previousDay {
++    if (day > 1) return LocalDate(year, month, day - 1);
++    if (month == 1) return LocalDate(year - 1, 12, 31);
++    const lastDays = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
++    return LocalDate(year, month - 1, lastDays[month - 2]);
++  }
+ 
+   @override
+   bool operator ==(Object other) =>

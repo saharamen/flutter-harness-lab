@@ -1,0 +1,13 @@
+diff --git a/lib/domain/habit.dart b/lib/domain/habit.dart
+index 7a9df06..39714e6 100644
+--- a/lib/domain/habit.dart
++++ b/lib/domain/habit.dart
+@@ -29,7 +29,7 @@ class Habit {
+ 
+   /// 連続達成日数。今日が未達成でも、昨日までの連続は途切れない。
+   int streak(LocalDate today) {
+-    var date = isDoneOn(today) ? today : today.previousDay;
++    var date = today;
+     var count = 0;
+     while (isDoneOn(date)) {
+       count++;
